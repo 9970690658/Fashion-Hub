@@ -1,4 +1,4 @@
-const API_URL = "https://YOUR-BACKEND-URL.com";
+const API_URL = "https://fashion-hub-vhq3.onrender.com";
 
 const API = {
   token: null,
