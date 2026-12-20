@@ -1,17 +1,65 @@
-/* =====================================================================
-   Fashion Hub - data layer (DEMO MODE: saves in this browser's localStorage)
-   Saari screens sirf `Store.xxx` functions use karti hain. Supabase lagate waqt
-   sirf is file ke andar ka code badalna hai, baaki UI same rahega.
-   ===================================================================== */
+const API_URL = "https://YOUR-BACKEND-URL.com";
 
-const SUPABASE_URL = "https://dcywblxgohdfdvsucztg.supabase.co";
+const API = {
+  token: null,
 
-const SUPABASE_KEY = "sb_publishable_ghvVLaXI7j7g0NOH3gfEpA_LKQCnS28";
+  setSession(session) {
+    this.token = session?.access_token || null;
+  },
 
-const supabaseClient = window.supabase.createClient(
-  SUPABASE_URL,
-  SUPABASE_KEY
-);
+  async request(path, options = {}) {
+    const response = await fetch(API_URL + path, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...(this.token
+          ? { Authorization: "Bearer " + this.token }
+          : {}),
+        ...(options.headers || {})
+      }
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Request failed.");
+    }
+
+    return result;
+  },
+
+  async login(role, email, password) {
+    const result = await this.request("/api/login", {
+      method: "POST",
+      body: JSON.stringify({ role, email, password })
+    });
+
+    this.setSession(result.session);
+    return result;
+  },
+
+  async register(details) {
+    return this.request("/api/register", {
+      method: "POST",
+      body: JSON.stringify(details)
+    });
+  },
+
+  async me() {
+    return this.request("/api/me");
+  },
+
+  async list(table) {
+    const result = await this.request("/api/data/" + table);
+    return result.data;
+  },
+
+  async approveEmployee(id) {
+    return this.request("/api/admin/approve/" + id, {
+      method: "POST"
+    });
+  }
+};
 
 (function (global) {
   "use strict";
