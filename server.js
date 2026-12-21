@@ -1,19 +1,20 @@
 
+require("dotenv").config();
+
 const express = require("express");
 const cors = require("cors");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const { createClient } = require("@supabase/supabase-js");
-require("dotenv").config();
 
 const app = express();
 
 const PORT = process.env.PORT || 10000;
 const URL = process.env.SUPABASE_URL;
-const KEY = process.env.SUPABASE_ANON_KEY;
+const ANON = process.env.SUPABASE_ANON_KEY;
 
-if (!URL || !KEY) {
-  throw new Error("Missing Supabase environment variables.");
+if (!URL || !ANON) {
+  throw new Error("Missing Supabase configuration.");
 }
 
 app.use(helmet());
@@ -29,55 +30,34 @@ app.use("/api", rateLimit({
   limit: 300
 }));
 
-const TABLES = [
-  "profiles",
-  "employees",
-  "leads",
-  "sales",
-  "attendance",
-  "settings",
-  "app_settings",
-  "orders",
-  "commissions",
-  "calling_reports",
-  "resets"
-];
-
-function client(token) {
-  return createClient(URL, KEY, {
+function supabase(token) {
+  return createClient(URL, ANON, {
     auth: {
       persistSession: false,
       autoRefreshToken: false
     },
     global: {
-      headers: {
-        Authorization: `Bearer ${token}`
-      }
+      headers: token
+        ? { Authorization: `Bearer ${token}` }
+        : {}
     }
   });
 }
 
-async function authenticate(req, res, next) {
+async function auth(req, res, next) {
   try {
-    const header = req.headers.authorization || "";
-    const token = header.startsWith("Bearer ")
-      ? header.slice(7)
-      : "";
+    const token = (req.headers.authorization || "")
+      .replace(/^Bearer\s+/i, "");
 
     if (!token) {
-      return res.status(401).json({
-        error: "Login required."
-      });
+      return res.status(401).json({ error: "Login required." });
     }
 
-    const db = client(token);
-
+    const db = supabase(token);
     const { data, error } = await db.auth.getUser(token);
 
     if (error || !data.user) {
-      return res.status(401).json({
-        error: "Invalid session."
-      });
+      return res.status(401).json({ error: "Invalid session." });
     }
 
     const { data: profile, error: pError } = await db
@@ -87,9 +67,7 @@ async function authenticate(req, res, next) {
       .single();
 
     if (pError || !profile) {
-      return res.status(403).json({
-        error: "Profile not found."
-      });
+      return res.status(403).json({ error: "Profile not found." });
     }
 
     if (profile.status !== "approved") {
@@ -103,14 +81,12 @@ async function authenticate(req, res, next) {
     req.profile = profile;
 
     next();
-  } catch (error) {
-    res.status(500).json({
-      error: "Authentication failed."
-    });
+  } catch (e) {
+    res.status(500).json({ error: "Authentication failed." });
   }
 }
 
-function adminOnly(req, res, next) {
+function admin(req, res, next) {
   if (req.profile.role !== "admin") {
     return res.status(403).json({
       error: "Admin access required."
@@ -119,14 +95,30 @@ function adminOnly(req, res, next) {
   next();
 }
 
+function employee(req, res, next) {
+  if (req.profile.role !== "employee") {
+    return res.status(403).json({
+      error: "Employee access required."
+    });
+  }
+  next();
+}
+
+function fail(res, error) {
+  console.error(error);
+  return res.status(400).json({
+    error: error.message || "Database operation failed."
+  });
+}
+
 app.get("/", (req, res) => {
   res.json({
     success: true,
-    message: "Fashion Hub Backend is running."
+    message: "Fashion Hub Supabase backend running."
   });
 });
 
-// Login
+// LOGIN
 app.post("/api/login", async (req, res) => {
   try {
     const { email, password, role } = req.body;
@@ -138,27 +130,25 @@ app.post("/api/login", async (req, res) => {
     }
 
     if (!["admin", "employee"].includes(role)) {
-      return res.status(400).json({
-        error: "Invalid role."
-      });
+      return res.status(400).json({ error: "Invalid role." });
     }
 
-    const auth = createClient(URL, KEY);
+    const db = supabase();
 
-    const { data, error } = await auth.auth.signInWithPassword({
-      email: email.trim().toLowerCase(),
+    const { data, error } = await db.auth.signInWithPassword({
+      email: String(email).trim().toLowerCase(),
       password
     });
 
     if (error || !data.user) {
       return res.status(401).json({
-        error: "Invalid email or password."
+        error: "Wrong email or password."
       });
     }
 
-    const db = client(data.session.access_token);
+    const userDb = supabase(data.session.access_token);
 
-    const { data: profile, error: pError } = await db
+    const { data: profile, error: pError } = await userDb
       .from("profiles")
       .select("*")
       .eq("id", data.user.id)
@@ -176,64 +166,68 @@ app.post("/api/login", async (req, res) => {
       });
     }
 
-    let employee = null;
+    let emp = null;
 
     if (role === "employee") {
-      const { data: emp, error: eError } = await db
+      const { data: record, error: eError } = await userDb
         .from("employees")
         .select("*")
         .eq("user_id", data.user.id)
         .single();
 
-      if (eError || !emp) {
+      if (eError || !record || record.status !== "active") {
         return res.status(403).json({
-          error: "Employee record not found."
+          error: "Active employee record not found."
         });
       }
 
-      employee = emp;
+      emp = record;
     }
 
     res.json({
       success: true,
       session: data.session,
       profile,
-      employee
+      employee: emp
     });
-
-  } catch (error) {
-    res.status(500).json({
-      error: "Login failed."
-    });
+  } catch (e) {
+    fail(res, e);
   }
 });
 
-// Registration
+// REGISTER
+// Database trigger creates profiles + employees automatically.
 app.post("/api/register", async (req, res) => {
   try {
     const { name, email, phone, password } = req.body;
 
-    if (!name || !email || !password) {
-      return res.status(400).json({
-        error: "Name, email and password required."
-      });
+    if (!name || String(name).trim().length < 2) {
+      return res.status(400).json({ error: "Enter full name." });
     }
 
-    if (password.length < 8) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || ""))) {
+      return res.status(400).json({ error: "Invalid email." });
+    }
+
+    if (!/^\d{10}$/.test(String(phone || "").replace(/\D/g, "").slice(-10))) {
+      return res.status(400).json({ error: "Enter valid 10 digit phone." });
+    }
+
+    if (!password || password.length < 8) {
       return res.status(400).json({
         error: "Password must be at least 8 characters."
       });
     }
 
-    const auth = createClient(URL, KEY);
+    const db = supabase();
 
-    const { data, error } = await auth.auth.signUp({
-      email: email.trim().toLowerCase(),
+    const { data, error } = await db.auth.signUp({
+      email: String(email).trim().toLowerCase(),
       password,
       options: {
         data: {
-          full_name: name.trim(),
-          phone: phone || ""
+          full_name: String(name).trim(),
+          phone: String(phone).replace(/\D/g, "").slice(-10)
         }
       }
     });
@@ -242,34 +236,61 @@ app.post("/api/register", async (req, res) => {
 
     res.json({
       success: true,
-      message: "Registration submitted for approval.",
-      user: data.user
+      message: "Registration submitted for admin approval.",
+      user: data.user,
+      session: data.session
     });
-
-  } catch (error) {
-    res.status(400).json({
-      error: error.message
-    });
+  } catch (e) {
+    fail(res, e);
   }
 });
 
-// Current user
-app.get("/api/me", authenticate, (req, res) => {
+// CURRENT USER
+app.get("/api/me", auth, async (req, res) => {
+  let employee = null;
+
+  if (req.profile.role === "employee") {
+    const { data } = await req.db
+      .from("employees")
+      .select("*")
+      .eq("user_id", req.user.id)
+      .maybeSingle();
+
+    employee = data;
+  }
+
   res.json({
     success: true,
-    profile: req.profile
+    profile: req.profile,
+    employee
   });
 });
 
-// Read data
-app.get("/api/data/:table", authenticate, async (req, res) => {
+// READ TABLES
+const TABLES = [
+  "profiles",
+  "employees",
+  "leads",
+  "sales",
+  "attendance",
+  "settings",
+  "app_settings",
+  "orders",
+  "commissions",
+  "calling_reports",
+  "resets"
+];
+
+app.get("/api/data/:table", auth, async (req, res) => {
   try {
-    const table = req.params.table;
+    const { table } = req.params;
 
     if (!TABLES.includes(table)) {
-      return res.status(400).json({
-        error: "Table not allowed."
-      });
+      return res.status(400).json({ error: "Invalid table." });
+    }
+
+    if (table === "profiles" && req.profile.role !== "admin") {
+      return res.status(403).json({ error: "Not allowed." });
     }
 
     const { data, error } = await req.db
@@ -279,111 +300,407 @@ app.get("/api/data/:table", authenticate, async (req, res) => {
 
     if (error) throw error;
 
-    res.json({
-      success: true,
-      data
-    });
-
-  } catch (error) {
-    res.status(400).json({
-      error: error.message
-    });
+    res.json({ success: true, data });
+  } catch (e) {
+    fail(res, e);
   }
 });
 
-// Create / update / delete records
-app.post("/api/data/:table", authenticate, async (req, res) => {
+// LEAD OPERATIONS
+app.post("/api/leads", auth, admin, async (req, res) => {
   try {
-    const table = req.params.table;
+    const rows = Array.isArray(req.body.rows)
+      ? req.body.rows
+      : [req.body];
 
-    if (!TABLES.includes(table)) {
-      return res.status(400).json({
-        error: "Table not allowed."
-      });
-    }
+    const payload = rows.map(r => ({
+      employer_id: req.user.id,
+      employee_id: r.employeeId || null,
+      business: r.business || "Unnamed business",
+      customer_name: r.business || r.customer_name || "",
+      phone: r.phone || null,
+      info: r.info || "",
+      note: r.note || "",
+      notes: r.note || "",
+      status: r.status || "new",
+      followUpDate: r.followUpDate || null,
+      assignedOn: r.employeeId ? new Date().toISOString().slice(0, 10) : null
+    }));
 
-    // Generic writes intentionally disabled.
-    // Use explicit table-specific routes and policies.
-    return res.status(403).json({
-      error: "Use authorized table-specific operations."
-    });
+    const { data, error } = await req.db
+      .from("leads")
+      .insert(payload)
+      .select();
 
-  } catch (error) {
-    res.status(400).json({
-      error: error.message
-    });
+    if (error) throw error;
+
+    res.json({ success: true, data });
+  } catch (e) {
+    fail(res, e);
   }
 });
 
-// Admin approval
-app.post(
-  "/api/admin/approve/:id",
-  authenticate,
-  adminOnly,
-  async (req, res) => {
-    try {
-      const { id } = req.params;
+app.patch("/api/leads/:id", auth, async (req, res) => {
+  try {
+    const allowed = [
+      "business", "customer_name", "phone", "email",
+      "info", "note", "notes", "status",
+      "employee_id", "followUpDate", "assignedOn"
+    ];
 
-      const { error } = await req.db
-        .from("profiles")
-        .update({ status: "approved" })
-        .eq("id", id)
-        .eq("role", "employee");
+    const patch = {};
 
-      if (error) throw error;
-
-      res.json({ success: true });
-
-    } catch (error) {
-      res.status(400).json({
-        error: error.message
-      });
+    for (const key of allowed) {
+      if (req.body[key] !== undefined) patch[key] = req.body[key];
     }
+
+    patch.updatedAt = new Date().toISOString();
+
+    let query = req.db.from("leads").update(patch).eq("id", req.params.id);
+
+    if (req.profile.role === "employee") {
+      query = query.eq("employee_id", await getEmployeeId(req));
+    }
+
+    const { data, error } = await query.select();
+
+    if (error) throw error;
+
+    res.json({ success: true, data });
+  } catch (e) {
+    fail(res, e);
   }
-);
+});
 
-// Admin reject / suspend
-app.post(
-  "/api/admin/status/:id",
-  authenticate,
-  adminOnly,
-  async (req, res) => {
-    try {
-      const { status } = req.body;
+app.delete("/api/leads/:id", auth, admin, async (req, res) => {
+  try {
+    const { error } = await req.db
+      .from("leads")
+      .delete()
+      .eq("id", req.params.id);
 
-      if (!["approved", "rejected", "suspended"].includes(status)) {
-        return res.status(400).json({
-          error: "Invalid status."
-        });
+    if (error) throw error;
+
+    res.json({ success: true });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+async function getEmployeeId(req) {
+  const { data, error } = await req.db
+    .from("employees")
+    .select("id")
+    .eq("user_id", req.user.id)
+    .single();
+
+  if (error || !data) throw new Error("Employee record not found.");
+
+  return data.id;
+}
+
+// SALES
+app.post("/api/sales", auth, admin, async (req, res) => {
+  try {
+    const b = req.body;
+    const amount = Number(b.amount);
+
+    if (!b.employeeId || !(amount > 0)) {
+      return res.status(400).json({ error: "Invalid sale details." });
+    }
+
+    const { data: settings } = await req.db
+      .from("app_settings")
+      .select("value")
+      .eq("key", "fashionhub")
+      .maybeSingle();
+
+    const pct = Number(settings?.value?.commissionPct ?? 20);
+
+    const payload = {
+      employer_id: req.user.id,
+      employeeId: b.employeeId,
+      leadId: b.leadId || null,
+      customer: b.customer || "",
+      product: b.product || "",
+      amount,
+      pct,
+      commission: Math.round(amount * pct) / 100,
+      status: b.received ? "confirmed" : "pending",
+      paid: false,
+      date: new Date().toISOString().slice(0, 10),
+      confirmedAt: b.received ? new Date().toISOString() : null
+    };
+
+    const { data, error } = await req.db
+      .from("sales")
+      .insert(payload)
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    if (b.leadId) {
+      await req.db.from("leads")
+        .update({ status: "sold" })
+        .eq("id", b.leadId);
+    }
+
+    res.json({ success: true, data });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+app.patch("/api/sales/:id", auth, admin, async (req, res) => {
+  try {
+    const patch = {};
+
+    if (req.body.status !== undefined) patch.status = req.body.status;
+    if (req.body.paid !== undefined) patch.paid = !!req.body.paid;
+    if (req.body.confirmedAt !== undefined) patch.confirmedAt = req.body.confirmedAt;
+
+    const { data, error } = await req.db
+      .from("sales")
+      .update(patch)
+      .eq("id", req.params.id)
+      .select();
+
+    if (error) throw error;
+
+    res.json({ success: true, data });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+app.delete("/api/sales/:id", auth, admin, async (req, res) => {
+  try {
+    const { error } = await req.db
+      .from("sales")
+      .delete()
+      .eq("id", req.params.id);
+
+    if (error) throw error;
+
+    res.json({ success: true });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// ATTENDANCE
+app.post("/api/attendance/check-in", auth, employee, async (req, res) => {
+  try {
+    const employeeId = await getEmployeeId(req);
+    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date().toISOString();
+
+    const { data: record, error: findError } = await req.db
+      .from("attendance")
+      .select("*")
+      .eq("employee_id", employeeId)
+      .eq("attendance_date", today)
+      .maybeSingle();
+
+    if (findError) throw findError;
+
+    if (record) {
+      const sessions = record.sessions || [];
+
+      if (sessions.some(s => !s.out)) {
+        return res.json({ success: true, data: record });
       }
 
-      const { error } = await req.db
-        .from("profiles")
-        .update({ status })
-        .eq("id", req.params.id)
-        .eq("role", "employee");
+      sessions.push({ in: now, out: null });
+
+      const { data, error } = await req.db
+        .from("attendance")
+        .update({ check_in: record.check_in || now, sessions, status: "present" })
+        .eq("id", record.id)
+        .select()
+        .single();
 
       if (error) throw error;
 
-      res.json({ success: true });
-
-    } catch (error) {
-      res.status(400).json({
-        error: error.message
-      });
+      return res.json({ success: true, data });
     }
-  }
-);
 
-// Logout
-app.post("/api/logout", authenticate, async (req, res) => {
+    const { data, error } = await req.db
+      .from("attendance")
+      .insert({
+        employer_id: record?.employer_id || (await req.db
+          .from("employees")
+          .select("employer_id")
+          .eq("id", employeeId)
+          .single()).data.employer_id,
+        employee_id: employeeId,
+        attendance_date: today,
+        check_in: now,
+        sessions: [{ in: now, out: null }],
+        status: "present"
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    res.json({ success: true, data });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+app.post("/api/attendance/check-out", auth, employee, async (req, res) => {
+  try {
+    const employeeId = await getEmployeeId(req);
+    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date().toISOString();
+
+    const { data: record, error } = await req.db
+      .from("attendance")
+      .select("*")
+      .eq("employee_id", employeeId)
+      .eq("attendance_date", today)
+      .single();
+
+    if (error || !record) throw new Error("Check-in record not found.");
+
+    const sessions = (record.sessions || []).map(s =>
+      s.out ? s : { ...s, out: now }
+    );
+
+    const { data, error: updateError } = await req.db
+      .from("attendance")
+      .update({ check_out: now, sessions })
+      .eq("id", record.id)
+      .select()
+      .single();
+
+    if (updateError) throw updateError;
+
+    res.json({ success: true, data });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// ADMIN APPROVAL
+app.post("/api/admin/approve/:id", auth, admin, async (req, res) => {
+  try {
+    const id = req.params.id;
+
+    const { error: pError } = await req.db
+      .from("profiles")
+      .update({ status: "approved" })
+      .eq("id", id)
+      .eq("role", "employee");
+
+    if (pError) throw pError;
+
+    const { error: eError } = await req.db
+      .from("employees")
+      .update({ status: "active" })
+      .eq("user_id", id);
+
+    if (eError) throw eError;
+
+    res.json({ success: true });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+app.post("/api/admin/status/:id", auth, admin, async (req, res) => {
+  try {
+    const { status } = req.body;
+
+    if (!["approved", "rejected", "suspended"].includes(status)) {
+      return res.status(400).json({ error: "Invalid status." });
+    }
+
+    const { error: pError } = await req.db
+      .from("profiles")
+      .update({ status })
+      .eq("id", req.params.id)
+      .eq("role", "employee");
+
+    if (pError) throw pError;
+
+    const employeeStatus = status === "approved" ? "active" : status;
+
+    const { error: eError } = await req.db
+      .from("employees")
+      .update({ status: employeeStatus })
+      .eq("user_id", req.params.id);
+
+    if (eError) throw eError;
+
+    res.json({ success: true });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// SETTINGS
+app.get("/api/settings", auth, async (req, res) => {
+  try {
+    const { data, error } = await req.db
+      .from("app_settings")
+      .select("value")
+      .eq("key", "fashionhub")
+      .maybeSingle();
+
+    if (error) throw error;
+
+    const defaults = {
+      company: "Fashion Hub",
+      officeStart: "10:00",
+      officeEnd: "17:00",
+      lunchStart: "13:00",
+      lunchEnd: "14:00",
+      graceMin: 15,
+      deductLunch: true,
+      weeklyOff: 0,
+      commissionPct: 20
+    };
+
+    res.json({
+      success: true,
+      data: { ...defaults, ...(data?.value || {}) }
+    });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+app.put("/api/settings", auth, admin, async (req, res) => {
+  try {
+    const { data, error } = await req.db
+      .from("app_settings")
+      .upsert({
+        key: "fashionhub",
+        value: req.body,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "key" })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    res.json({ success: true, data: data.value });
+  } catch (e) {
+    fail(res, e);
+  }
+});
+
+// LOGOUT
+app.post("/api/logout", auth, async (req, res) => {
   res.json({ success: true });
 });
 
 app.use((req, res) => {
-  res.status(404).json({
-    error: "Route not found."
-  });
+  res.status(404).json({ error: "Route not found." });
 });
 
 app.listen(PORT, "0.0.0.0", () => {
