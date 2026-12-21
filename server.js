@@ -694,6 +694,90 @@ app.put("/api/settings", auth, admin, async (req, res) => {
   }
 });
 
+
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+function serviceClient() {
+  if (!SERVICE_KEY) {
+    throw new Error("Service key not configured.");
+  }
+
+  return createClient(URL, SERVICE_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false
+    }
+  });
+}
+
+// CHANGE OWN PASSWORD
+app.post("/api/change-password", authenticate, async (req, res) => {
+  try {
+    const { newPassword } = req.body;
+
+    if (!newPassword || newPassword.length < 8) {
+      return res.status(400).json({
+        error: "Password must be at least 8 characters."
+      });
+    }
+
+    const { error } = await req.db.auth.updateUser({
+      password: newPassword
+    });
+
+    if (error) throw error;
+
+    res.json({ success: true });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+// ADMIN RESET EMPLOYEE PASSWORD
+app.post(
+  "/api/admin/set-password/:id",
+  authenticate,
+  adminOnly,
+  async (req, res) => {
+    try {
+      const { password } = req.body;
+
+      if (!password || password.length < 8) {
+        return res.status(400).json({
+          error: "Password must be at least 8 characters."
+        });
+      }
+
+      const { data: target, error: lookupError } =
+        await req.db
+          .from("profiles")
+          .select("id, role")
+          .eq("id", req.params.id)
+          .single();
+
+      if (lookupError || !target || target.role !== "employee") {
+        return res.status(404).json({
+          error: "Employee not found."
+        });
+      }
+
+      const service = serviceClient();
+
+      const { error } = await service.auth.admin.updateUserById(
+        target.id,
+        { password }
+      );
+
+      if (error) throw error;
+
+      res.json({ success: true });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  }
+);
+
+
 // LOGOUT
 app.post("/api/logout", auth, async (req, res) => {
   res.json({ success: true });
