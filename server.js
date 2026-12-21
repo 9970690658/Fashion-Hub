@@ -710,8 +710,24 @@ function serviceClient() {
   });
 }
 
+
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+function serviceClient() {
+  if (!SERVICE_KEY) {
+    throw new Error("Service key not configured.");
+  }
+
+  return createClient(URL, SERVICE_KEY, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false
+    }
+  });
+}
+
 // CHANGE OWN PASSWORD
-app.post("/api/change-password", authenticate, async (req, res) => {
+app.post("/api/change-password", auth, async (req, res) => {
   try {
     const { newPassword } = req.body;
 
@@ -736,8 +752,8 @@ app.post("/api/change-password", authenticate, async (req, res) => {
 // ADMIN RESET EMPLOYEE PASSWORD
 app.post(
   "/api/admin/set-password/:id",
-  authenticate,
-  adminOnly,
+  auth,
+  admin,
   async (req, res) => {
     try {
       const { password } = req.body;
@@ -776,6 +792,7 @@ app.post(
     }
   }
 );
+
 
 
 // LOGOUT
