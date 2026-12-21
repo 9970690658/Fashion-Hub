@@ -17,12 +17,24 @@ if (!URL || !ANON) {
   throw new Error("Missing Supabase configuration.");
 }
 
-app.use(helmet());
+
+const allowedOrigins = [
+  "https://9970690658.github.io"
+];
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL
-    ? process.env.FRONTEND_URL.split(",").map(x => x.trim())
-    : false
+  origin: function (origin, callback) {
+    if (!origin || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    return callback(new Error("CORS: Origin not allowed"));
+  },
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  credentials: false
 }));
+
 app.use(express.json({ limit: "2mb" }));
 
 app.use("/api", rateLimit({
