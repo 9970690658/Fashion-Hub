@@ -278,6 +278,7 @@ app.get("/api/me", auth, async (req, res) => {
   });
 });
 
+
 // READ TABLES
 const TABLES = [
   "profiles",
@@ -298,25 +299,51 @@ app.get("/api/data/:table", auth, async (req, res) => {
     const { table } = req.params;
 
     if (!TABLES.includes(table)) {
-      return res.status(400).json({ error: "Invalid table." });
+      return res.status(400).json({
+        error: "Invalid table."
+      });
     }
 
+    // Only admin can read profiles
     if (table === "profiles" && req.profile.role !== "admin") {
-      return res.status(403).json({ error: "Not allowed." });
+      return res.status(403).json({
+        error: "Not allowed."
+      });
     }
 
-    const { data, error } = await req.db
+    // Only admin can read reset requests
+    if (table === "resets" && req.profile.role !== "admin") {
+      return res.status(403).json({
+        error: "Admin access required."
+      });
+    }
+
+    // Use server-side service client for admin reset requests
+    const db = table === "resets"
+      ? serviceClient()
+      : req.db;
+
+    const { data, error } = await db
       .from(table)
       .select("*")
       .limit(1000);
 
     if (error) throw error;
 
-    res.json({ success: true, data });
+    return res.json({
+      success: true,
+      data: data || []
+    });
+
   } catch (e) {
-    fail(res, e);
+    console.error("READ TABLE ERROR:", e);
+
+    return res.status(500).json({
+      error: e.message || "Database operation failed."
+    });
   }
 });
+
 
 // LEAD OPERATIONS
 app.post("/api/leads", auth, admin, async (req, res) => {
