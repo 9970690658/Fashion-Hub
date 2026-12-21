@@ -124,7 +124,7 @@
     createdAt: s.createdAt,
     confirmedAt: s.confirmedAt
   });
-
+  
   /* AUTH */
 
   const auth = {
