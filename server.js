@@ -695,21 +695,6 @@ app.put("/api/settings", auth, admin, async (req, res) => {
 });
 
 
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
-
-function serviceClient() {
-  if (!SERVICE_KEY) {
-    throw new Error("Service key not configured.");
-  }
-
-  return createClient(URL, SERVICE_KEY, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false
-    }
-  });
-}
-
 
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
