@@ -24,10 +24,18 @@
     }
   };
 
+  // GET answers are reused for 30 seconds, so page changes feel instant
+  const cache = new Map();
+  const CACHE_MS = 30000;
+
   const API = {
   
 async request(path, options = {}) {
   const token = session.token();
+
+  // any change (save, delete, login, logout) drops the cached data
+  const isWrite = options.method && path !== "/api/attendance/check-in";
+  if (isWrite) cache.clear();
 
   let response;
 
@@ -58,12 +66,21 @@ async request(path, options = {}) {
     throw new Error(result.error || "Database request failed.");
   }
 
+  // drop again: a page may have read old data while the save was running
+  if (isWrite) cache.clear();
+
   return result;
 },
 
 
     get(path) {
-      return this.request(path);
+      const hit = cache.get(path);
+      if (hit && Date.now() - hit.at < CACHE_MS) return hit.promise;
+
+      const promise = this.request(path);
+      cache.set(path, { at: Date.now(), promise });
+      promise.catch(() => cache.delete(path));
+      return promise;
     },
 
     post(path, body = {}) {
@@ -229,8 +246,10 @@ async request(path, options = {}) {
   const users = {
     async list(role = "employee") {
       if (role === "employee") {
-        const profiles = await API.list("profiles");
-        const employees = await API.list("employees");
+        const [profiles, employees] = await Promise.all([
+          API.list("profiles"),
+          API.list("employees")
+        ]);
 
         return profiles
           .filter(p => p.role === "employee")
