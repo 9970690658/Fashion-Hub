@@ -25,32 +25,42 @@
   };
 
   const API = {
-    async request(path, options = {}) {
-      const token = session.token();
+  
+async request(path, options = {}) {
+  const token = session.token();
 
-      const response = await fetch(API_URL + path, {
-        ...options,
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: "Bearer " + token } : {}),
-          ...(options.headers || {})
-        }
-      });
+  let response;
 
-      let result;
-
-      try {
-        result = await response.json();
-      } catch {
-        throw new Error("Invalid server response.");
+  try {
+    response = await fetch(API_URL + path, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: "Bearer " + token } : {}),
+        ...(options.headers || {})
       }
+    });
+  } catch (error) {
+    console.error("Backend connection failed:", error);
+    throw new Error("Backend server connection failed.");
+  }
 
-      if (!response.ok) {
-        throw new Error(result.error || "Request failed.");
-      }
+  let result;
 
-      return result;
-    },
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error("Invalid server response.");
+  }
+
+  if (!response.ok) {
+    console.error("API ERROR:", path, result);
+    throw new Error(result.error || "Database request failed.");
+  }
+
+  return result;
+},
+
 
     get(path) {
       return this.request(path);
