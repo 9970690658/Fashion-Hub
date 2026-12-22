@@ -135,6 +135,10 @@ async request(path, options = {}) {
     confirmedAt: s.confirmedAt
   });
   
+  // employees.id -> auth user id
+  const userIds = new Map();
+  const toUserId = id => userIds.get(id) || id;
+
   /* AUTH */
 
   const auth = {
@@ -155,7 +159,7 @@ async request(path, options = {}) {
 
       return {
         ...result.profile,
-        id: result.profile.id,
+        id: result.employee?.id || result.profile.id,
         name: result.profile.full_name || result.profile.name,
         employee: result.employee
           ? mapEmployee(result.employee)
@@ -173,7 +177,7 @@ async request(path, options = {}) {
 
         return {
           ...result.profile,
-          id: result.profile.id,
+          id: result.employee?.id || result.profile.id,
           name: result.profile.full_name || result.profile.name,
           employee: result.employee
             ? mapEmployee(result.employee)
@@ -214,7 +218,7 @@ async request(path, options = {}) {
     },
 
     async adminSetPassword(userId, newPw) {
-      return API.post("/api/admin/set-password/" + userId, {
+      return API.post("/api/admin/set-password/" + toUserId(userId), {
         password: newPw
       });
     }
@@ -233,9 +237,11 @@ async request(path, options = {}) {
           .map(p => {
             const e = employees.find(x => x.user_id === p.id);
 
+            if (e) userIds.set(e.id, p.id);
+
             return {
               ...p,
-              id: p.id,
+              id: e?.id || p.id,
               name: p.full_name || p.name,
               employeeId: e?.id || null,
               userId: p.id,
@@ -249,7 +255,7 @@ async request(path, options = {}) {
     },
 
     async setStatus(id, status) {
-      return API.post("/api/admin/status/" + id, { status });
+      return API.post("/api/admin/status/" + toUserId(id), { status });
     },
 
     async create(details) {
@@ -257,7 +263,7 @@ async request(path, options = {}) {
     },
 
     async approve(id) {
-      return API.post("/api/admin/approve/" + id);
+      return API.post("/api/admin/approve/" + toUserId(id));
     }
   };
 
@@ -265,7 +271,12 @@ async request(path, options = {}) {
 
   const resets = {
     async list() {
-      return API.list("resets");
+      try {
+        return await API.list("resets");
+      } catch (e) {
+        console.error("Reset list:", e.message);
+        return [];
+      }
     }
   };
 
