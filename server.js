@@ -153,6 +153,7 @@ app.post("/api/login", async (req, res) => {
     });
 
     if (error || !data.user) {
+      console.error("LOGIN ERROR:", error?.message);
       return res.status(401).json({
         error: "Wrong email or password."
       });
