@@ -388,6 +388,9 @@ async request(path, options = {}) {
     async update(id, patch) {
       const mapped = { ...patch };
 
+      // date column does not accept an empty string
+      if (mapped.followUpDate === "") mapped.followUpDate = null;
+
       if (mapped.employeeId !== undefined) {
         mapped.employee_id = mapped.employeeId;
         delete mapped.employeeId;
