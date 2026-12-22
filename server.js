@@ -19,7 +19,7 @@ if (!URL || !ANON) {
 
 
 const allowedOrigins = [
-  "https://9970690658.github.io"
+  "https://fashionhub-team.github.io"
 ];
 
 app.use(cors({
