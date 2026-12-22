@@ -96,8 +96,10 @@
       <button class="btn block">${fu ? "Save follow-up" : "Mark interested"}</button></form>`);
     $("#sf", b).onsubmit = async e => {
       e.preventDefault(); const f = new FormData(e.target), n = String(f.get("note") || "").trim();
-      await Store.leads.update(l.id, { status: kind, followUpDate: fu ? f.get("date") : "", note: n ? (l.note ? l.note + "\n" : "") + fmtDate(ymd()) + ": " + n : l.note });
-      closeModal(); toast(fu ? "Follow-up saved" : "Marked interested. Admin will confirm the deal."); leads();
+      try {
+  await Store.leads.update(l.id, { status: kind, followUpDate: fu ? f.get("date") : null, note: n ? (l.note ? l.note + "\n" : "") + fmtDate(ymd()) + ": " + n : l.note });
+  closeModal(); toast(fu ? "Follow-up saved" : "Marked interested. Admin will confirm the deal."); leads();
+} catch (err) { fail(err); }
     };
   }
   function noteModal(l) {
